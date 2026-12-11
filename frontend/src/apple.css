@@ -772,11 +772,9 @@ body {
   pointer-events: none;
 }
 
-:root[data-theme] .login-brand .brand-lockup,
-:root[data-theme] .login-story h1 { color: #f5f5f7; }
-:root[data-theme] .login-story h1 { font-size: clamp(36px, 4vw, 58px); line-height: 1.22; font-weight: 700; letter-spacing: -.045em; }
-:root[data-theme] .login-story > p { color: #b8b8bd; font-size: 15px; }
-:root[data-theme] .login-story .eyebrow { color: #64d2ff; }
+:root[data-theme] .login-brand .brand-lockup { color: #f5f5f7; }
+:root[data-theme] .login-story { padding: 0; }
+:root[data-theme] .login-grid-art { margin: 0 auto; }
 :root[data-theme] .login-brand footer { color: #8e8e93; }
 
 :root[data-theme] .art-node {
@@ -807,7 +805,7 @@ body {
   backdrop-filter: saturate(180%) blur(26px);
 }
 
-:root[data-theme] .login-card h2 { color: var(--text); font-size: 28px; font-weight: 700; letter-spacing: -.035em; }
+:root[data-theme] .login-card h1 { margin: 0; line-height: 1.5; color: var(--text); font-size: 28px; font-weight: 700; letter-spacing: -.035em; }
 :root[data-theme] .login-description { margin-bottom: 30px; color: var(--muted); font-size: .875rem; }
 :root[data-theme] .login-card .field-label { color: var(--text); }
 :root[data-theme] .login-footnote { color: var(--muted); border-color: var(--border); }

@@ -39,3 +39,31 @@ it('shows UID 1000 users while hiding system accounts and nobody for read-only i
   expect(screen.queryByRole('button', { name: '新增帳號' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '管理 student' })).not.toBeInTheDocument();
 });
+
+it('checks an existing account without group changes and reports only the checked command', async () => {
+  const user = userEvent.setup();
+  const check = { ...plan, document: { ...plan.document, action: 'verify_sudo', commands: [],
+    change_password: false, sudo_check: ['/usr/bin/sudo', '-n', '-l', '-U', 'student', '-u', 'root', '--', '/usr/bin/id'] } };
+  vi.spyOn(api, 'post').mockResolvedValueOnce(check).mockResolvedValueOnce({ ok: true, status: 'sudo_id_allowed' });
+  mount();
+  await user.click(await screen.findByRole('button', { name: '管理 student' }));
+  await user.selectOptions(screen.getByLabelText('操作'), 'verify_sudo');
+  await user.click(screen.getByRole('button', { name: '產生操作計畫' }));
+  expect(screen.getByText(/-l -U student/)).toBeVisible();
+  await user.type(screen.getByLabelText('輸入 student 確認'), 'student');
+  await user.click(screen.getByRole('checkbox'));
+  await user.click(screen.getByRole('button', { name: '核准並執行' }));
+  expect(await screen.findByText(/其他命令未驗證/)).toBeVisible();
+});
+
+it('does not present a legacy group change as proof of sudo access', async () => {
+  mount();
+  await screen.findByText('student');
+  vi.mocked(api.api).mockImplementation(async path => ({ items: path.endsWith('/accounts') ? [account] : [{
+    ...plan, status: 'succeeded', created_at: '2026-12-11T15:44:15Z',
+    document: { ...plan.document, action: 'permissions', membership: 'add', expected_group: { name: 'sudo' } },
+  }] }) as never);
+  await userEvent.click(screen.getByRole('button', { name: '重新載入' }));
+  await userEvent.click(await screen.findByText('最近帳號操作紀錄'));
+  expect(screen.getByText(/已加入 sudo 群組。尚未確認 sudo 授權/)).toBeVisible();
+});

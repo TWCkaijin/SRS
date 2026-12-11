@@ -299,3 +299,30 @@ def test_telemetry_validates_process_and_login_records():
     assert reading.gpu_processes[0].memory_mb is None
     with pytest.raises(ValueError):
         Reading.model_validate({**reading.model_dump(), "gpu_processes": [{"pid": -1}]})
+
+
+def test_sudo_check_never_executes_target_or_confirms_failed_queries(monkeypatch, tmp_path):
+    import os
+    import pwd
+    import subprocess
+    import sys
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setattr(pwd, "getpwnam", lambda _: SimpleNamespace(
+        pw_name="student", pw_uid=1001, pw_gid=1001, pw_gecos="Student",
+        pw_dir="/home/student", pw_shell="/bin/bash",
+    ))
+    check = ["/usr/bin/sudo", "-n", "-l", "-U", "student", "-u", "root", "--", "/usr/bin/id"]
+    document = {"username": "student", "action": "verify_sudo", "expected": USER,
+                "commands": [], "sudo_check": check}
+    for outcome, allowed in [(SimpleNamespace(returncode=0), True), (SimpleNamespace(returncode=1), False),
+                             (FileNotFoundError(), False), (subprocess.TimeoutExpired(check, 5), False)]:
+        run = Mock(side_effect=[outcome])
+        monkeypatch.setattr(subprocess, "run", run)
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"document": document, "password": ""})))
+        with redirect_stdout(io.StringIO()) as output:
+            exec(EXEC_SCRIPT, {"open": lambda _, mode: (tmp_path / "runner.lock").open(mode)})
+        assert json.loads(output.getvalue()) == {"ok": True, "sudo_allowed": allowed}
+        run.assert_called_once_with(check, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, timeout=5)

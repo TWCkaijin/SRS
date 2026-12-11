@@ -22,7 +22,7 @@ def group(name, gid, members=(), local=True):
     return {"name": name, "gid": gid, "members": list(members), "local": local}
 
 
-def ssh_fixture(monkeypatch, inventories):
+def ssh_fixture(monkeypatch, inventories, response=None):
     commands = []
 
     class Connection:
@@ -39,7 +39,7 @@ def ssh_fixture(monkeypatch, inventories):
             if kwargs.get("check"):
                 return SimpleNamespace(stdout=json.dumps(inventories[self.host]))
             commands.append((self.host, json.loads(kwargs["input"].splitlines()[-1])))
-            return SimpleNamespace(exit_status=0, stdout='{"ok":true}')
+            return SimpleNamespace(exit_status=0, stdout=json.dumps(response or {"ok": True}))
 
     monkeypatch.setattr(host_access, "connect", AsyncMock(side_effect=lambda host, _: Connection(host["hostname"])))
     return commands
@@ -150,3 +150,33 @@ def test_runner_refuses_group_with_stale_membership_before_command(tmp_path, mon
         exec(EXEC_SCRIPT, {"open": open_fixture})
     assert error.value.code == 1
     run.assert_not_called()
+
+
+def test_sudo_policy_result_is_separate_from_group_change(platform, monkeypatch):
+    client, _, host = trusted(platform)
+    facts = {"items": [user("researcher", 1024, 1024)], "local_users": ["researcher"],
+             "groups": [group("sudo", 27)]}
+    response = {"ok": True}
+    calls = ssh_fixture(monkeypatch, {"192.0.2.50": facts}, response)
+    url = f"/api/v1/ssh-hosts/{host['node_id']}/account-plans"
+    for action, allowed, expected in [
+        ("permissions", False, "sudo_id_unverified"),
+        ("verify_sudo", True, "sudo_id_allowed"),
+        ("verify_sudo", None, "sudo_id_unverified"),
+    ]:
+        response["sudo_allowed"] = allowed
+        body = {"username": "researcher", "revision": 1, "action": action}
+        if action == "permissions":
+            body.update(group="sudo", membership="add")
+        plan = client.post(url, json=body).json()
+        assert plan["document"]["sudo_check"] == [
+            "/usr/bin/sudo", "-n", "-l", "-U", "researcher", "-u", "root", "--", "/usr/bin/id"
+        ]
+        if action == "verify_sudo":
+            assert plan["document"]["commands"] == []
+        approval = {"content_hash": plan["content_hash"], "confirmation": "researcher"}
+        result = client.post(f"{url}/{plan['id']}/execute", json=approval)
+        assert result.json()["status"] == expected
+        history = client.get(url).json()["items"]
+        assert next(item for item in history if item["id"] == plan["id"])["status"] == expected
+    assert len(calls) == 3

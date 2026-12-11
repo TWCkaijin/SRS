@@ -65,7 +65,16 @@ try:
  with open('/run/srs-account-plans.lock','a') as lock:
   fcntl.flock(lock,fcntl.LOCK_EX)
   execute(p['document'],p['password'])
- print(json.dumps({'ok':True}))
+  response={'ok':True}
+  if check:=p['document'].get('sudo_check'):
+   # List-mode policy query only. Never run the target or return policy output.
+   try:
+    result=subprocess.run(check,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL,timeout=5)
+    response['sudo_allowed']=result.returncode==0
+   except (OSError,subprocess.TimeoutExpired):
+    response['sudo_allowed']=False
+ print(json.dumps(response))
 except Exception:
  print(json.dumps({'ok':False}))
  sys.exit(1)
@@ -91,7 +100,7 @@ class AccountIdentityInput(StrictModel):
 
 class PlanInput(AccountIdentityInput):
     revision: int = Field(ge=1)
-    action: Literal["create", "update", "delete", "lock", "unlock", "groups", "permissions"]
+    action: Literal["create", "update", "delete", "lock", "unlock", "groups", "permissions", "verify_sudo"]
     change_password: bool = False
     group: AccountName | None = None
     membership: Literal["add", "remove"] | None = None
@@ -140,6 +149,9 @@ async def read_facts(host, settings):
 
 
 def create_document(host, username, action, expected, commands, change_password, impact, **fields):
+    if action in ("permissions", "verify_sudo"):
+        fields["sudo_check"] = ["/usr/bin/sudo", "-n", "-l", "-U", username, "-u", "root", "--", "/usr/bin/id"]
+        impact += "僅查詢 sudo 政策是否允許以 root 執行 /usr/bin/id，不執行該命令，也不驗證其他命令。"
     if change_password:
         commands.append(["chpasswd"])
     return {
@@ -284,7 +296,9 @@ def register_account_plan_routes(app, factory, permission, settings):
         if payload.action != "create" and (expected is None or not 1000 <= expected["uid"] < 65534):
             raise HTTPException(422, "找不到一般使用者，或此帳號受保護")
         username = payload.username
-        if payload.action in ("groups", "permissions"):
+        if payload.action == "verify_sudo":
+            document = create_document(host, username, payload.action, expected, [], False, "不變更帳號或群組。")
+        elif payload.action in ("groups", "permissions"):
             document = membership_document(host, payload, expected, facts)
         else:
             commands = {
@@ -336,7 +350,7 @@ def register_account_plan_routes(app, factory, permission, settings):
             if not claimed.rowcount:
                 raise HTTPException(409, "計畫已被執行")
             audit(db, reviewer.username, "account.approve", row.id, {"content_hash": row.content_hash})
-        success = False
+        status = "unconfirmed"
         try:
             async with asyncio.timeout(60):
                 # Verify again immediately before dispatch; execution is never automatically retried.
@@ -354,22 +368,28 @@ def register_account_plan_routes(app, factory, permission, settings):
                         input=sudo + "\n" + json.dumps({"document": document, "password": password}) + "\n",
                         timeout=55,
                     )
-                    success = result.exit_status == 0 and json.loads(result.stdout).get("ok") is True
+                    response = json.loads(result.stdout)
+                    if result.exit_status == 0 and response.get("ok") is True:
+                        status = "succeeded"
+                        if document.get("sudo_check"):
+                            status = "sudo_id_allowed" if response.get("sudo_allowed") is True else "sudo_id_unverified"
         except Exception:
-            success = False
+            status = "unconfirmed"
         with factory.begin() as db:
             db.execute(
                 update(AccountPlan)
                 .where(AccountPlan.id == plan_id)
-                .values(status="succeeded" if success else "unconfirmed", finished_at=now())
+                .values(status=status, finished_at=now())
             )
             audit(
                 db,
                 session.username,
-                "account.success" if success else "account.unconfirmed",
+                "account." + ("success" if status == "succeeded" else status),
                 plan_id,
                 {"host_id": node_id, "username": document["username"]},
             )
-        if not success:
+        if status == "unconfirmed":
+            if document["action"] == "verify_sudo":
+                raise HTTPException(502, "無法確認 sudo 授權。此查詢不會修改帳號或群組。")
             raise HTTPException(502, "操作未確認完成，可能部分執行。請重新讀取帳號；此計畫不會重試。")
-        return {"ok": True, "plan_id": plan_id}
+        return {"ok": True, "plan_id": plan_id, "status": status}
