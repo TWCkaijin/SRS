@@ -7,6 +7,7 @@ import { useConsole } from '../context';
 import type { MonitorState, Node } from '../types';
 import { Badge, Button, EmptyState, InlineError, PageIntro } from '../ui';
 import { formatDate } from '../utils';
+import { MonitorPlayback } from './MonitorPlayback';
 import { NodeCard } from './Overview';
 const HostTerminal = lazy(() => import('./HostTerminal').then(module => ({ default: module.HostTerminal })));
 import { SSHImport } from './SSHImport';
@@ -103,27 +104,37 @@ export function NodesPage() {
   function changeInterval(seconds: number) { setInterval(seconds); if (active) void start(selected, seconds); }
   const changed = interval !== monitor.interval_seconds || selected.slice().sort().join(',') !== monitor.host_ids.slice().sort().join(',');
   const waitingTooLong = active && clock - (monitor.checked_at ? Date.parse(monitor.checked_at) : startedAt.current) > 30000;
+  const hosts = data.nodes.map(node => {
+    const result = monitor.results[node.id];
+    const targeted = active && monitor.host_ids.includes(node.id);
+    const stale = Boolean(result?.snapshot && clock - Date.parse(result.snapshot.collected_at) > 30000);
+    // Never use a demo or scheduled snapshot as live telemetry.
+    const connection = node.ssh_connection;
+    const readingFailed = targeted && (result?.status === 'error' || Boolean(result?.error) || stale || (!result && waitingTooLong));
+    const readingOK = targeted && result?.status === 'online' && Boolean(result.snapshot) && !readingFailed;
+    const tone = readingFailed ? 'error' : readingOK ? 'live' : 'idle';
+    const stateLabel = !targeted ? '未監控'
+      : result?.error_stage === 'ssh' ? '離線'
+      : result?.error_stage === 'configuration' ? '設定異常'
+      : stale || (!result && waitingTooLong) ? '資料逾時'
+      : readingFailed ? '觀測失敗'
+      : readingOK ? '已連線' : 'Pending';
+    return { node, result, targeted, connection, readingFailed, readingOK, tone, stateLabel };
+  });
   return <>
     <PageIntro title="主機監控" description="勾選主機開始監控；切換頁面仍持續採樣，關閉分頁、登出或按停止後結束。" action={can('hosts.manage') && <div className="monitor-actions"><Button onClick={() => setImporting(true)}>匯入 SSH 設定</Button><Button variant="primary" onClick={() => setEditing(null)}><Plus size={16} />新增 SSH 主機</Button></div>} />
     {importing && <SSHImport onClose={() => setImporting(false)} />}
     {terminal && <Suspense fallback={<p role="status">正在載入終端…</p>}><HostTerminal node={terminal} onClose={() => setTerminal(null)} /></Suspense>}
     {editing !== undefined && <SSHHostForm key={editing?.id || 'new'} node={editing} onClose={() => setEditing(undefined)} />}
     <section className="monitor-controls" aria-label="監控操作">
-      <div className="monitor-actions"><label className="monitor-select-all"><input type="checkbox" checked={allSelected} disabled={!enabled.length || busy || !can('monitor.manage')} ref={input => { if (input) input.indeterminate = selected.length > 0 && !allSelected; }} onChange={() => choose(allSelected ? [] : enabled.map(node => node.id))} /><CheckCheck size={17} />全選主機</label><span className="muted">已選 {selected.length} / {enabled.length} 台</span><label className="monitor-interval">更新間隔<select aria-label="更新間隔" value={interval} disabled={busy || !can('monitor.manage')} onChange={event => changeInterval(Number(event.target.value))}>{[1, 2, 5, 10].map(seconds => <option key={seconds} value={seconds}>{seconds} 秒</option>)}</select></label><div className="monitor-buttons">{(!active || changed) && <Button variant="primary" busy={busy} disabled={!selected.length || !can('monitor.manage') || (active && !changed)} onClick={() => void start()}><Activity size={16} />{active && changed ? '套用選取並監控' : '開始實際監控'}</Button>}{active && <Button disabled={!active || busy || !can('monitor.manage')} onClick={stop}><Square size={14} />停止監控</Button>}</div></div>
+      <div className="monitor-actions"><label className="monitor-select-all"><input type="checkbox" checked={allSelected} disabled={!enabled.length || busy || !can('monitor.manage')} ref={input => { if (input) input.indeterminate = selected.length > 0 && !allSelected; }} onChange={() => choose(allSelected ? [] : enabled.map(node => node.id))} /><CheckCheck size={17} />全選主機</label><span className="muted">已選 {selected.length} / {enabled.length} 台</span><label className="monitor-interval">更新間隔<select aria-label="更新間隔" value={interval} disabled={busy || !can('monitor.manage')} onChange={event => changeInterval(Number(event.target.value))}>{[1, 2, 5, 10].map(seconds => <option key={seconds} value={seconds}>{seconds} 秒</option>)}</select></label><div className="monitor-buttons">
+        <MonitorPlayback hosts={hosts} failed={Boolean(error)} />
+        {(!active || changed) && <Button variant="primary" busy={busy} disabled={!selected.length || !can('monitor.manage') || (active && !changed)} onClick={() => void start()}><Activity size={16} />{active && changed ? '套用選取並監控' : '開始實際監控'}</Button>}{active && <Button disabled={!active || busy || !can('monitor.manage')} onClick={stop}><Square size={14} />停止監控</Button>}</div></div>
       {waitingTooLong && <p className="monitor-error" role="status">監控資料尚未更新，請確認監控程序仍在執行。</p>}
       <span className="monitor-summary">{active ? `監控中 · ${monitor.host_ids.length} 台` : '監控已停止'}</span><InlineError message={error} />
     </section>
-    <div className="node-grid node-grid-detail">{data.nodes.map(node => {
-      const result = monitor.results[node.id];
-      const targeted = active && monitor.host_ids.includes(node.id);
-      const stale = Boolean(result?.snapshot && clock - Date.parse(result.snapshot.collected_at) > 30000);
-      // Never use a demo or scheduled snapshot as live telemetry.
-      const connection = node.ssh_connection;
+    <div className="node-grid node-grid-detail">{hosts.map(({ node, result, targeted, connection, readingFailed, readingOK, tone, stateLabel }) => {
       const profile = connection?.profile;
-      const readingFailed = targeted && (result?.status === 'error' || Boolean(result?.error || result?.snapshot?.gpu_error) || stale || (!result && waitingTooLong));
-      const readingOK = targeted && result?.status === 'online' && Boolean(result.snapshot) && !readingFailed;
-      const tone = readingFailed ? 'error' : readingOK ? 'live' : 'idle';
-      const stateLabel = readingOK ? '已連線' : targeted && !readingFailed ? 'Pending' : '離線';
       const visible: Node = { ...node, enabled: true,
         display_name: connection?.display_name || node.alias, hostname: connection?.hostname || node.hostname,
         ssh_username: result?.ssh_username || connection?.username || node.ssh_username,

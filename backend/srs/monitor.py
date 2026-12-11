@@ -311,6 +311,9 @@ class MonitorWorker:
         capture_profile = host.get('_capture_profile', False) or (connection_setting is not None and connection_setting.profile is None)
         cache_key = None
         pending_key = None
+        # An unsuccessful observation does not imply an SSH outage.
+        error_stage = 'configuration'
+        conn = None
         try:
             if connection_setting is not None:
                 credential = HostCredentials(connection_setting.username, self.vault.decrypt(connection_setting.password_encrypted), None)
@@ -338,7 +341,9 @@ class MonitorWorker:
                 cached = self.connections.get(cache_key)
                 conn = cached[0] if cached and not cached[0].is_closed() else None
                 if conn is None:
+                    error_stage = 'ssh'
                     conn = await self.connector(host['hostname'], **options)
+                error_stage = 'observation'
                 self.connections[cache_key] = (conn, asyncio.get_running_loop().time())
                 script = MONITOR_PROBE + (PROFILE_PROBE if capture_profile else '')
                 async with conn.create_process(shlex.join(['/usr/bin/python3', '-B', '-c', script])) as process:
@@ -380,14 +385,18 @@ class MonitorWorker:
         except asyncssh.PermissionDenied:
             error = 'SSH 登入失敗，請在「SSH 主機設定」檢查帳號與密碼'
         except (TimeoutError, OSError):
-            error = '連線逾時或主機無法連線，請確認網路／VPN'
+            error = ('觀測逾時或讀取失敗' if error_stage == 'observation'
+                     else '連線逾時或主機無法連線，請確認網路／VPN')
         except Exception:
             error = '觀測未完成，請確認遠端 Python 3 與系統讀取權限'
+        if error_stage == 'observation' and conn.is_closed():
+            error_stage = 'ssh'
+            error = 'SSH 連線中斷'
         if cache_key in self.connections:
             connection, _ = self.connections.pop(cache_key)
             connection.close()
         return {"status": "error", "error": error, "checked_at": now(), "snapshot": None,
-                "pending_host_key_sha256": pending_key}
+                "pending_host_key_sha256": pending_key, "error_stage": error_stage}
 
     async def monitored_probe(self, host):
         from srs.ping import ping_host

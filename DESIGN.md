@@ -28,11 +28,11 @@ remain authoritative. No Apple-native framework is used.
   rows use a compact native vertical scroll region with a count, a visible hint,
   and keyboard focus. The viewport follows the measured height of the first two
   GPU rows so a third row does not appear clipped in the resting view. Successful observations take precedence over inventory.
-- Expanded host cards use one left-to-right grid ordered hardware, storage,
-  network and GPU processes. Medium cards use two columns. Narrow cards keep the
-  same reading order in one column. Additional network interfaces, inventory,
-  GPU processes and SSH identity have separate disclosures. GPU summary rows
-  label sampled compute utilization separately from VRAM used.
+- Expanded host cards stack full-width sections at every viewport width, in
+  this order: hardware, storage, network and GPU processes. Additional network
+  interfaces, inventory, GPU processes and SSH identity have separate
+  disclosures. GPU summary rows label sampled compute utilization separately
+  from VRAM used.
 - The dashboard GPU finder sorts and filters by reported free VRAM (total minus
   used), with an 8 GiB default threshold. Each result shows the observation time.
   Only complete measurements less than 60 seconds old count as current. Older
@@ -125,9 +125,13 @@ commands, screenshots and remaining physical-host validation.
   The local vertical scale is exposed in the accessible label and tooltip.
   The narrowest summary columns show the Ping label without the graph.
 
-- Host header monitoring status uses 離線 for inactive/failed monitoring, Pending
-  while awaiting the first response, and 已連線 for successful fresh readings.
+- 主機監控與播放模式僅在 SSH 連線失敗或中斷時顯示「離線」。GPU 讀取失敗獨立提示，
+  保留「已連線」與其他有效讀數。未監控、資料逾時及觀測失敗各自標示。
 
 - Horizontal host rows use Apple HIG grouping and progressive disclosure adapted
   to semantic web buttons with aria-expanded/aria-controls; primary host actions
   remain visible without opening the details.
+
+- 主機監控的播放模式依可用寬高與主機總數排列單頁網格，包含未勾選及停用的主機。
+  保留名稱與文字狀態，空間足夠時顯示即時 CPU、RAM 與最高 GPU 使用率。
+  進出播放模式不改變監控選取。瀏覽器無法全螢幕時使用整個視窗。

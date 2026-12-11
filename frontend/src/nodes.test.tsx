@@ -45,6 +45,20 @@ describe('explicit real host monitoring', () => {
     expect(post).toHaveBeenCalledWith('/monitor/stop', { generation: 'g1' });
     expect(screen.queryByRole('button', { name: '停止監控' })).not.toBeInTheDocument();
   });
+  it('only reports SSH failures as offline and keeps CPU readings on GPU errors', async () => {
+    const checked_at = new Date().toISOString();
+    const failure = { status: 'error', checked_at, snapshot: null, error: 'failure' };
+    vi.spyOn(api, 'api').mockResolvedValue({ ...empty, active: true, host_ids: ['101', '102', '103'], results: {
+      '101': { status: 'online', checked_at, snapshot: { collected_at: checked_at, cpu_percent: 42, gpu_error: 'nvidia-smi 不可用' } },
+      '102': { ...failure, error_stage: 'ssh' },
+      '103': { ...failure, error_stage: 'observation' },
+    } });
+    const { container } = mount();
+    await screen.findByText('nvidia-smi 不可用');
+    expect(screen.getByText('42%')).toBeInTheDocument();
+    expect(Array.from(container.querySelectorAll('.host-connection-state'), el => el.textContent))
+      .toEqual(['已連線', '離線', '觀測失敗']);
+  });
   it('shows per-host failures and sends a stop request when leaving the page', async () => {
     const state = { ...empty, active: true, generation: 'g2', host_ids: ['101'], expires_at: new Date(Date.now() + 45000).toISOString(), results: { '101': { status: 'error', error: 'SSH 登入失敗', checked_at: new Date().toISOString(), snapshot: null } } };
     const request = vi.spyOn(api, 'api').mockResolvedValue(state);

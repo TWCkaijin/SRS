@@ -119,6 +119,7 @@ async def test_placeholder_credentials_never_connect(platform, tmp_path):
     worker.connector = lambda *a, **k: pytest.fail('Unexpected network access')
     result = await worker.probe({'alias': 'Test_Node_101', 'ssh_username': 'admin'})
     assert result['status'] == 'error' and result['snapshot'] is None
+    assert result['error_stage'] == 'configuration'
     assert '範例' in result['error']
 
 
@@ -136,7 +137,10 @@ async def test_real_loopback_ssh_with_pin_and_fixed_read_only_command(platform, 
             return username == 'admin' and password == 'loopback-only-secret'
     async def process_handler(process):
         commands.append(process.command)
-        process.stdout.write(json.dumps(READING))
+        if len(commands) == 2:
+            process.exit(1)
+            return
+        process.stdout.write(json.dumps({**READING, 'gpus': [], 'gpu_error': 'nvidia-smi 不可用'}))
         process.exit(0)
     server = await asyncssh.create_server(Server, '127.0.0.1', 0, server_host_keys=[key], process_factory=process_handler)
     path = tmp_path / 'hosts.env'
@@ -152,11 +156,15 @@ async def test_real_loopback_ssh_with_pin_and_fixed_read_only_command(platform, 
         assert result['ssh_username'] == 'admin'
         assert result['snapshot']['cpu_percent'] == 23.5
         import shlex
+        assert result['snapshot']['gpu_error'] == 'nvidia-smi 不可用'
+        failed = await worker.probe(host)
+        assert failed['error_stage'] == 'observation'
         assert shlex.split(commands[0]) == ['/usr/bin/python3', '-B', '-c', MONITOR_PROBE]
         host['host_key_sha256'] = asyncssh.generate_private_key('ssh-ed25519').get_fingerprint('sha256')
         rejected = await worker.probe(host)
         assert rejected['status'] == 'error' and '金鑰' in rejected['error']
-        assert len(commands) == 1
+        assert rejected['error_stage'] == 'ssh'
+        assert len(commands) == 2
         assert 'loopback-only-secret' not in json.dumps([result, rejected])
     finally:
         await worker.close_connections()

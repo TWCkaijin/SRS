@@ -1027,7 +1027,6 @@ body {
 :root[data-theme] .host-row .host-settings-action .text-red { color:var(--danger-fg); }
 :root[data-theme] .machine-detail-area {
  grid-column:1 / -1; min-width:0; padding-top:20px; border-top:1px solid var(--border);
- container:machine-details / inline-size;
 }
 .machine-detail-area[hidden] { display:none; }
 :root[data-theme] .gpu-list.gpu-list-scroll {
@@ -1035,14 +1034,6 @@ body {
 }
 :root[data-theme] .machine-detail-grid {
  display:grid; grid-template-columns:minmax(0,1fr); align-items:start; gap:12px;
-}
-@container machine-details (min-width:28rem) {
- :root[data-theme] .machine-detail-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
-}
-@container machine-details (min-width:53rem) {
- :root[data-theme] .machine-detail-grid {
-   grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1.15fr);
- }
 }
 :root[data-theme] .machine-detail-section {
  min-width:0; padding:14px; border:1px solid var(--border); border-radius:12px;

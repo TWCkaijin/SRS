@@ -36,6 +36,7 @@ export interface Artifact { id: string; name?: string; filename?: string; size?:
 export interface OverviewData { nodes: Node[]; projects: Project[]; drafts: Draft[]; plans: Plan[]; executions: Execution[]; schedules: Schedule[]; jobs: Job[] }
 
 export interface MonitorResult {
+  error_stage?: 'configuration' | 'ssh' | 'observation';
   ping?: { status: 'ok' | 'timeout' | 'unavailable'; ms: number | null; checked_at: string };
   status: 'online' | 'error'; error: string | null; checked_at: string;
   snapshot: Node['snapshot']; host_key_sha256?: string; ssh_username?: string;
