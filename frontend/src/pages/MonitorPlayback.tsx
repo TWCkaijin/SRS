@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Minimize, Presentation } from 'lucide-react';
-import type { MonitorState, Node } from '../types';
+import type { MonitorState, Node, SnapshotGpu } from '../types';
+import { formatMemory, percent } from '../utils';
 import { Button } from '../ui';
 import './playback.css';
 
@@ -22,8 +23,26 @@ function gridColumns(count: number, width: number, height: number) {
   return best;
 }
 
-function percent(value?: number) {
+function rate(value?: number | null) {
   return value == null ? '—' : Math.round(value) + '%';
+}
+
+function GpuChart({ gpus }: { gpus: SnapshotGpu[] }) {
+  const rows = Math.ceil(gpus.length / 8);
+  const columns = Math.ceil(gpus.length / rows);
+  return <div className="playback-gpus" role="group" aria-label="GPU 使用率"
+    style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
+    {gpus.map(gpu => {
+      const usage = gpu.utilization_percent;
+      return <div className="playback-gpu" key={gpu.uuid || gpu.index} title={gpu.name}>
+        <strong>{rate(usage)}</strong>
+        <div className="playback-track" aria-hidden="true">
+          {usage != null && <div style={{ height: `${usage}%` }} />}
+        </div>
+        <span>GPU {gpu.index}</span>
+      </div>;
+    })}
+  </div>;
 }
 
 function Tile({ host, failed }: { host: Host; failed: boolean }) {
@@ -31,17 +50,39 @@ function Tile({ host, failed }: { host: Host; failed: boolean }) {
   const name = node.ssh_connection?.display_name || node.alias;
   const status = failed ? '更新失敗' : stateLabel === 'Pending' ? '等待中' : stateLabel;
   const snapshot = !failed && readingOK ? result?.snapshot : null;
-  const ram = snapshot?.memory_total_mb && snapshot.memory_used_mb != null
-    ? snapshot.memory_used_mb / snapshot.memory_total_mb * 100 : undefined;
-  const gpu = snapshot?.gpus?.flatMap(g => g.utilization_percent == null ? [] : [g.utilization_percent]);
+  const cpu = snapshot?.cpu_percent;
+  const ram = percent(snapshot?.memory_used_mb, snapshot?.memory_total_mb);
+  const cores = node.ssh_connection?.profile?.logical_cpus ?? node.hardware?.logical_cpus;
+  // Tiles mount for one playback session. Ignore gaps and failed samples.
+  const [peakCpu, setPeakCpu] = useState(cpu);
+  const [peakRam, setPeakRam] = useState(ram);
+  useEffect(() => {
+    if (cpu != null) setPeakCpu(previous => Math.max(previous ?? 0, cpu));
+    if (ram != null) setPeakRam(previous => Math.max(previous ?? 0, ram));
+  }, [cpu, ram]);
+
   return <li className="playback-tile" data-tone={failed || readingFailed ? 'error' : snapshot ? 'live' : 'idle'}>
-    <strong title={name}>{name}</strong>
-    <span>{status}</span>
-    {snapshot && <div className="playback-readings">
-      <span>CPU {percent(snapshot.cpu_percent)}</span>
-      <span>RAM {percent(ram)}</span>
-      {snapshot.gpu_error ? <span>GPU 不可用</span> : gpu?.length ? <span>GPU 最高 {percent(Math.max(...gpu))}</span> : null}
-    </div>}
+    <div className="playback-content">
+      <div className="playback-heading">
+        <strong title={name}>{name}</strong>
+        <span>{status}</span>
+      </div>
+      {snapshot && <>
+        <div className="playback-readings">
+          <div>
+            <strong>CPU {rate(cpu)}</strong>
+            <span>最高 {rate(peakCpu)}{cores != null && ` · ${cores} 核心`}</span>
+          </div>
+          <div>
+            <strong>RAM {rate(ram)}</strong>
+            <span>最高 {rate(peakRam)}{snapshot.memory_total_mb != null && ` · ${formatMemory(snapshot.memory_total_mb)}`}</span>
+          </div>
+        </div>
+        {snapshot.gpu_error ? <span className="playback-note">GPU 不可用</span>
+          : snapshot.gpus?.length ? <GpuChart gpus={snapshot.gpus} />
+          : <span className="playback-note">未回報 GPU</span>}
+      </>}
+    </div>
   </li>;
 }
 

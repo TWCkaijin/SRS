@@ -133,5 +133,6 @@ commands, screenshots and remaining physical-host validation.
   remain visible without opening the details.
 
 - 主機監控的播放模式依可用寬高與主機總數排列單頁網格，包含未勾選及停用的主機。
-  保留名稱與文字狀態，空間足夠時顯示即時 CPU、RAM 與最高 GPU 使用率。
+  主機名稱置左上、連線狀態置右上。CPU 與 RAM 並列即時百分比及本次播放最高值，
+  每張 GPU 都以 0–100% 的獨立直柱呈現，超過八張自動換排，不收合。
   進出播放模式不改變監控選取。瀏覽器無法全螢幕時使用整個視窗。
